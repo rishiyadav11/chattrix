@@ -1,20 +1,15 @@
-# Use Node.js image (Alpine version for better security)
-FROM node:16-alpine
-
-# Set the working directory inside the container
+FROM node:22-alpine AS build
 WORKDIR /app
-
-# Copy package.json and package-lock.json
 COPY package*.json ./
-
-# Install dependencies
-RUN npm install
-
-# Copy the rest of the application code
+RUN npm ci
 COPY . .
+RUN npm run build && npm prune --omit=dev
 
-# Expose the backend port (3000)
+FROM node:22-alpine
+WORKDIR /app
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+USER node
 EXPOSE 3000
-
-# Command to run the app
 CMD ["npm", "start"]

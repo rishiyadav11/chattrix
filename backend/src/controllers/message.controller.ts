@@ -2,11 +2,21 @@ import { Request, Response } from "express";
 import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
-import { getReceiverSocketId, io } from "../lib/socket.js";
+import { emitToUser } from "../lib/socket.js";
 import { messageSchema, MessageInput } from "../schemas/message.schema.js"; // Import the Zod schema
 import { Types } from "mongoose";
 import { IMessage } from "../models/message.model.js";
 import mongoose from "mongoose";
+import Group from "../models/group.model.js";
+
+const canSeeMessage = async (message: IMessage, userId: string) => {
+  if (message.group) {
+    return !!(await Group.exists({ _id: message.group, members: userId }));
+  }
+  return [message.senderId, message.receiverId].some(
+    (id) => id?.toString() === userId
+  );
+};
 
 // Type for Authenticated Request
 interface AuthenticatedRequest extends Request {
@@ -119,10 +129,7 @@ export const sendMessage = async (
 
     await newMessage.save();
 
-    const receiverSocketId = getReceiverSocketId(receiverId);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("newMessage", newMessage);
-    }
+    emitToUser(receiverId, "newMessage", newMessage);
 
     res.status(201).json(newMessage);
   } catch (error: any) {
@@ -155,7 +162,7 @@ export const reactToMessage = async (
   }
 
   const message = (await Message.findById(id)) as IMessage | null;
-  if (!message) {
+  if (!message || !(await canSeeMessage(message, userId.toString()))) {
     res.status(404).json({ error: "Message not found" });
     return;
   }
@@ -196,7 +203,7 @@ export const removeReaction = async (
   }
 
   const message = (await Message.findById(id)) as IMessage | null;
-  if (!message) {
+  if (!message || !(await canSeeMessage(message, userId.toString()))) {
     res.status(404).json({ error: "Message not found" });
     return;
   }
@@ -259,13 +266,10 @@ export const markMessageAsRead = async (
     }
 
     // Emit socket event for message status update
-    const senderSocketId = getReceiverSocketId(message.senderId.toString());
-    if (senderSocketId) {
-      io.to(senderSocketId).emit("message_status_update", {
-        messageId: updatedMessage._id,
-        status: "read",
-      });
-    }
+    emitToUser(message.senderId.toString(), "message_status_update", {
+      messageId: updatedMessage._id,
+      status: "read",
+    });
 
     res.status(200).json(updatedMessage);
   } catch (error: any) {

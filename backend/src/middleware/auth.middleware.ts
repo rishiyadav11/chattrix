@@ -39,6 +39,10 @@ export const protectRoute = async (
     req.user = user;
     next();
   } catch (error: any) {
+    if (error instanceof jwt.JsonWebTokenError) {
+      res.status(401).json({ message: "Unauthorized - Invalid Token" });
+      return;
+    }
     console.error("Error in protectRoute middleware:", error.message);
     res.status(500).json({ message: "Internal server error" });
   }

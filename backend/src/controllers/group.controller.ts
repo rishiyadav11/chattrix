@@ -3,8 +3,8 @@ import Group, { IGroup } from "../models/group.model.js";
 import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
-import { io } from "../lib/socket.js";
-import { Types, Document } from "mongoose";
+import { io, removeUserFromGroupRoom } from "../lib/socket.js";
+import { Types } from "mongoose";
 
 interface AuthRequest extends Request {
   user?: {
@@ -19,13 +19,8 @@ export const createGroup = async (
 ): Promise<void> => {
   try {
     const { name, members, image } = req.body;
-    console.log("Received group creation request:", {
-      name,
-      membersCount: members?.length,
-      hasImage: !!image,
-    }); // Debug log
 
-    const admin = req.user?._id;
+    const admin = req.user!._id; // set by protectRoute
     if (!name || !members || !Array.isArray(members) || members.length === 0) {
       res.status(400).json({ error: "Name and members are required" });
       return;
@@ -36,9 +31,7 @@ export const createGroup = async (
       "https://img.freepik.com/free-vector/group-young-people-posing-photo_52683-18823.jpg?ga=GA1.1.1092467876.1743869642&semt=ais_hybrid&w=740";
     if (image) {
       try {
-        console.log("Uploading image to Cloudinary..."); // Debug log
         const uploadResponse = await cloudinary.uploader.upload(image);
-        console.log("Cloudinary upload response:", uploadResponse); // Debug log
         imageUrl = uploadResponse.secure_url;
       } catch (error) {
         console.error("Error uploading image to Cloudinary:", error);
@@ -50,16 +43,11 @@ export const createGroup = async (
     // Ensure admin is in the members list
     const adminObjId =
       typeof admin === "string"
-        ? new (require("mongoose").Types.ObjectId)(admin)
+        ? new Types.ObjectId(admin)
         : admin;
     if (!members.some((m: any) => m.toString() === adminObjId.toString()))
       members.push(adminObjId);
 
-    console.log("Creating group with data:", {
-      name,
-      membersCount: members.length,
-      imageUrl,
-    }); // Debug log
     const group = new Group({
       name,
       members,
@@ -67,7 +55,6 @@ export const createGroup = async (
       image: imageUrl,
     });
     await group.save();
-    console.log("Group created successfully:", group); // Debug log
     res.status(201).json(group);
   } catch (error: any) {
     console.error("Error in createGroup:", error); // Debug log
@@ -125,7 +112,10 @@ export const getGroupById = async (
   res: Response
 ): Promise<void> => {
   try {
-    const group = await Group.findById(req.params.id)
+    const group = await Group.findOne({
+      _id: req.params.id,
+      members: req.user?._id,
+    })
       .select("name members admin messages createdAt image")
       .populate("members", "fullName email profilePic")
       .populate("admin", "fullName email profilePic");
@@ -243,6 +233,7 @@ export const removeMemberFromGroup = async (
       (id) => id.toString() !== memberObjId.toString()
     );
     await group.save();
+    removeUserFromGroupRoom(memberObjId.toString(), group._id.toString());
 
     // Fetch the updated group with populated members
     const updatedGroup = await Group.findById(group._id)
@@ -273,26 +264,14 @@ export const sendGroupMessage = async (
     const { text, image } = req.body;
     const senderId = req.user?._id;
 
-    // Log complete request data
-    console.log("=== Group Message Request Details ===");
-    console.log("Request params:", req.params);
-    console.log("Request body:", req.body);
-    console.log("Request user:", req.user);
-    console.log("Request headers:", req.headers);
-    console.log("Group ID:", groupId);
-    console.log("Message data:", { text, hasImage: !!image });
-    console.log("Sender ID:", senderId);
-    console.log("===================================");
 
     // Validate request data
     if (!senderId) {
-      console.log("Error: No sender ID found in request");
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
 
     if (!text && !image) {
-      console.log("Error: Message must contain either text or image");
       res
         .status(400)
         .json({ error: "Message must contain either text or image" });
@@ -300,69 +279,56 @@ export const sendGroupMessage = async (
     }
 
     const group = await Group.findById(groupId);
-    console.log("Found group:", group ? "Yes" : "No");
 
     if (!group) {
-      console.log("Error: Group not found with ID:", groupId);
       res.status(404).json({ error: "Group not found" });
       return;
     }
 
     const senderObjId =
       typeof senderId === "string"
-        ? new (require("mongoose").Types.ObjectId)(senderId)
+        ? new Types.ObjectId(senderId)
         : senderId;
     const isMember = group.members.some(
       (id) => id.toString() === senderObjId.toString()
     );
-    console.log("Is sender a member:", isMember);
 
     if (!isMember) {
-      console.log("Error: User is not a member of the group");
       res.status(403).json({ error: "You are not a member of this group" });
       return;
     }
 
-    console.log("Creating new message with data:", {
-      senderId: senderObjId,
-      group: groupId,
-      text,
-      hasImage: !!image,
-    });
+
+    let imageUrl: string | undefined;
+    if (image) {
+      const uploadResponse = await cloudinary.uploader.upload(image);
+      imageUrl = uploadResponse.secure_url;
+    }
 
     const message = new Message({
       senderId: senderObjId,
       group: groupId,
       text: text?.trim(),
-      image,
+      image: imageUrl,
       receiverId: null,
     });
 
-    console.log("Attempting to save message...");
     const savedMessage = await message.save();
-    console.log("Message saved successfully:", savedMessage);
 
     // Populate sender information
     const populatedMessage = await Message.findById(savedMessage._id)
       .populate("senderId", "fullName profilePic")
       .exec();
 
-    console.log("Updating group with new message...");
     group.messages.push(savedMessage._id as any);
     await group.save();
-    console.log("Group updated successfully");
 
     // Emit the new message to all members in the group
-    console.log("Emitting newGroupMessage event to group:", groupId);
     io.to(groupId).emit("newGroupMessage", populatedMessage);
 
     res.status(201).json(populatedMessage);
   } catch (error: any) {
-    console.error("=== Error in sendGroupMessage ===");
-    console.error("Error message:", error.message);
-    console.error("Error stack:", error.stack);
-    console.error("Error details:", error);
-    console.error("===============================");
+    console.error("Error in sendGroupMessage:", error.message);
 
     // Handle validation errors
     if (error.name === "ValidationError") {
@@ -388,7 +354,7 @@ export const getGroupMessages = async (
     }
     const userObjId =
       typeof userId === "string"
-        ? new (require("mongoose").Types.ObjectId)(userId)
+        ? new Types.ObjectId(userId)
         : userId;
     if (!group) {
       res.status(404).json({ error: "Group not found" });
@@ -522,6 +488,7 @@ export const leaveGroup = async (
       groupId: groupDoc._id,
       userId: userId,
     });
+    removeUserFromGroupRoom(userId, groupDoc._id.toString());
 
     res.status(200).json({ message: "Left group successfully" });
   } catch (error: any) {

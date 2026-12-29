@@ -1,27 +1,28 @@
-version: '3'
 services:
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongodb:/data/db
+
   backend:
-    build:
-      context: ./backend  # Path to your backend directory
-    ports:
-      - "3000:3000"  # Expose backend port as 3000 externally
+    build: ./backend
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/chattrix
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET, e.g. JWT_SECRET=$$(openssl rand -hex 32)}
+      FRONTEND_URL: http://localhost:8181
+      NODE_ENV: development
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
     depends_on:
-      - mongo  # Backend depends on MongoDB
+      - mongo
 
   frontend:
-    build:
-      context: ./frontend  # Path to your frontend directory
+    build: ./frontend
     ports:
-      - "8181:80"  # Expose frontend port as 8181 externally
+      - "8181:80"
     depends_on:
-      - backend  # Ensure backend is up before frontend
-
-  mongo:
-    image: mongo:latest  # MongoDB container for your app
-    volumes:
-      - mongodb:/data/db  # Persist data
-    ports:
-      - "27017:27017"  # Expose MongoDB port
+      - backend
 
 volumes:
-  mongodb:  # Persist MongoDB data
+  mongodb:

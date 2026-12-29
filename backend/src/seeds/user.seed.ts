@@ -1,8 +1,8 @@
-import { config } from "dotenv";
+import "dotenv/config";
+import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { connectDB } from "../lib/db.js";
 import User from "../models/user.model.js";
-
-config();
 
 const seedUsers = [
   // Female Users
@@ -100,12 +100,22 @@ const seedUsers = [
   },
 ];
 
-export const seedDatabase = async () => {  // Exporting the function
-  try {
-    await connectDB();
-    await User.insertMany(seedUsers);
-    console.log("Database seeded successfully");
-  } catch (error) {
-    console.error("Error seeding database:", error);
-  }
-};
+await connectDB();
+// Hash first: login compares against bcrypt hashes.
+const users = await Promise.all(
+  seedUsers.map(async (user) => ({
+    ...user,
+    password: await bcrypt.hash(user.password, 10),
+  }))
+);
+await User.bulkWrite(
+  users.map((user) => ({
+    updateOne: {
+      filter: { email: user.email },
+      update: { $setOnInsert: user },
+      upsert: true,
+    },
+  }))
+);
+console.log(`Seeded ${users.length} demo users`);
+await mongoose.disconnect();

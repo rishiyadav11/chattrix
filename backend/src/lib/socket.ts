@@ -1,92 +1,86 @@
-import { Server } from "socket.io";
 import http from "http";
 import express from "express";
+import jwt from "jsonwebtoken";
+import { parseCookie } from "cookie";
+import { Server, Socket } from "socket.io";
+import Group from "../models/group.model.js";
 
 const app = express();
 const server = http.createServer(app);
 
 const io = new Server(server, {
-  cors: {
-    origin: [process.env.frontendUrl as string],
-  },
+  cors: { origin: process.env.FRONTEND_URL, credentials: true },
 });
 
-// Type definitions
-type UserSocketMap = {
-  [userId: string]: string;
-};
+// Every tab a user has open joins this room, so events reach all of them.
+const userRoom = (userId: string) => `user:${userId}`;
 
-// Used to store online users
-const userSocketMap: UserSocketMap = {};
+// userId -> number of open sockets
+const onlineUsers = new Map<string, number>();
 
-export function getReceiverSocketId(userId: string): string | undefined {
-  return userSocketMap[userId];
-}
+const broadcastOnlineUsers = () =>
+  io.emit("getOnlineUsers", [...onlineUsers.keys()]);
 
-io.on("connection", (socket) => {
-  console.log("A user connected", socket.id);
+export const emitToUser = (userId: string, event: string, payload: unknown) =>
+  io.to(userRoom(userId)).emit(event, payload);
 
-  const userId = socket.handshake.query.userId as string;
-  if (userId) {
-    userSocketMap[userId] = socket.id;
+// Stops a removed member's open tabs from receiving further group messages.
+export const removeUserFromGroupRoom = (userId: string, groupId: string) =>
+  io.in(userRoom(userId)).socketsLeave(groupId);
+
+// The user id comes from the signed cookie, never from anything the client claims.
+io.use((socket, next) => {
+  try {
+    const token = parseCookie(socket.handshake.headers.cookie ?? "").jwt;
+    if (!token) throw new Error("missing token");
+    const { userId } = jwt.verify(token, process.env.JWT_SECRET as string) as {
+      userId: string;
+    };
+    socket.data.userId = userId;
+    next();
+  } catch {
+    next(new Error("Unauthorized"));
+  }
+});
+
+io.on("connection", (socket: Socket) => {
+  const userId: string = socket.data.userId;
+
+  socket.join(userRoom(userId));
+  onlineUsers.set(userId, (onlineUsers.get(userId) ?? 0) + 1);
+  broadcastOnlineUsers();
+
+  socket.on("disconnect", () => {
+    const remaining = (onlineUsers.get(userId) ?? 1) - 1;
+    if (remaining > 0) onlineUsers.set(userId, remaining);
+    else onlineUsers.delete(userId);
+    broadcastOnlineUsers();
+  });
+
+  for (const event of ["typing", "stop_typing"]) {
+    socket.on(event, (data?: { toUserId?: string }) => {
+      if (typeof data?.toUserId !== "string") return;
+      emitToUser(data.toUserId, event, { fromUserId: userId });
+    });
   }
 
-  io.emit("getOnlineUsers", Object.keys(userSocketMap));
-
-  // Store userId -> socketId mapping on connect
-  socket.on("user_connected", (userId: string) => {
-    userSocketMap[userId] = socket.id;
-  });
-
-  // Remove mapping on disconnect
-  socket.on("disconnect", () => {
-    console.log("A user disconnected", socket.id);
-    const userId = Object.keys(userSocketMap).find(
-      (key) => userSocketMap[key] === socket.id
-    );
-    if (userId) {
-      delete userSocketMap[userId];
-      io.emit("getOnlineUsers", Object.keys(userSocketMap));
-    }
-  });
-
-  // 1:1 chat typing events
-  socket.on("typing", ({ toUserId }: { toUserId: string }) => {
-    const targetSocketId = getReceiverSocketId(toUserId);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("typing", {
-        fromUserId: socket.handshake.query.userId,
-      });
-    }
-  });
-
-  socket.on("stop_typing", ({ toUserId }: { toUserId: string }) => {
-    const targetSocketId = getReceiverSocketId(toUserId);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("stop_typing", {
-        fromUserId: socket.handshake.query.userId,
-      });
-    }
-  });
-
-  // Group chat typing events
-  socket.on("group_typing", ({ groupId }: { groupId: string }) => {
-    socket.to(groupId).emit("group_typing", {
-      fromUserId: socket.handshake.query.userId,
-      groupId,
+  for (const event of ["group_typing", "group_stop_typing"]) {
+    socket.on(event, (data?: { groupId?: string }) => {
+      const groupId = data?.groupId;
+      if (typeof groupId !== "string" || !socket.rooms.has(groupId)) return;
+      socket.to(groupId).emit(event, { fromUserId: userId, groupId });
     });
-  });
+  }
 
-  socket.on("group_stop_typing", ({ groupId }: { groupId: string }) => {
-    socket.to(groupId).emit("group_stop_typing", {
-      fromUserId: socket.handshake.query.userId,
-      groupId,
-    });
-  });
-
-  // Join group room
-  socket.on("join_group", ({ groupId }: { groupId: string }) => {
-    socket.join(groupId);
+  socket.on("join_group", async (data?: { groupId?: string }) => {
+    const groupId = data?.groupId;
+    if (typeof groupId !== "string") return;
+    try {
+      const isMember = await Group.exists({ _id: groupId, members: userId });
+      if (isMember) socket.join(groupId);
+    } catch (error) {
+      console.error("join_group failed:", (error as Error).message);
+    }
   });
 });
 
