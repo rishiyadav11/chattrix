@@ -1,124 +1,61 @@
-:
+# Chattrix
 
-💬 Chattrix
-Chattrix is a sleek, modern, and real-time chat application built for both individual and group conversations. Designed with performance and usability in mind, Chattrix is perfect for anyone who wants seamless communication with a smooth UI and powerful backend.
+Real-time one-to-one and group chat. React on the front, Express and Socket.IO behind it, MongoDB for storage.
 
-![alt text](image.png)
+![Chattrix home page](image.png)
 
-🚀 Features
-👥 User Authentication
-Secure signup and login with JWT
+## What it does
 
-Google OAuth integration (coming soon)
+- One-to-one and group messages, with images and emoji reactions
+- Read status on direct messages, and who's online
+- Groups with an admin who can add, remove and rename
+- Email and password accounts, with the session in an HTTP-only cookie
 
-Cookie-based session management
+## Run it
 
-💬 Real-Time Messaging
-Instant one-to-one messaging
+With Docker:
 
-WebSocket-based real-time updates
+```bash
+JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+```
 
-Read receipts and typing indicators (optional feature)
+Then open http://localhost:8181.
 
-👨‍👩‍👧‍👦 Group Chats
-Create and join group conversations
+Without Docker (needs Node 22 and a local MongoDB):
 
-Real-time group messaging
-
-Group name & member management
-
-📦 Tech Stack
-Frontend: Vite + React + TypeScript + TailwindCSS
-
-Backend: Express.js + Socket.io + MongoDB + TypeScript
-
-Database: MongoDB (with Mongoose ORM)
-
-Deployment: Docker + Nginx + Docker Compose
-
-🌐 Live Demo
-Coming soon...
-
-<!-- Optionally include GIF demo here -->
-📸 UI Screenshots
-Login Page	Chat Page	Group Chat
-
-<!-- Replace with your actual screenshots -->
-📁 Folder Structure
-pgsql
-Copy
-Edit
-chattrix/
-├── backend/
-│   ├── routes/
-│   ├── controllers/
-│   ├── models/
-│   ├── lib/
-│   ├── seeds/
-│   └── server.ts
-├── frontend/
-│   ├── src/
-│   ├── public/
-│   └── index.html
-├── docker-compose.yml
-└── README.md
-⚙️ Getting Started
-1️⃣ Clone the repository
-bash
-Copy
-Edit
-git clone https://github.com/your-username/chattrix.git
-cd chattrix
-2️⃣ Environment Variables
-Create .env files in both backend/ and frontend/:
-
-Backend .env:
-
-env
-Copy
-Edit
-PORT=3000
-MONGO_URI=your_mongodb_uri
-JWT_SECRET=your_secret
-frontendUrl=http://localhost:8181
-NODE_ENV=development
-Frontend .env:
-
-env
-Copy
-Edit
-VITE_API_URL=http://localhost:3000
-3️⃣ Run with Docker
-bash
-Copy
-Edit
-docker-compose up --build
-Visit:
-
-Frontend: http://localhost:8181
-
-Backend: http://localhost:3000
-
-🛠️ Available Scripts
-Backend:
-
-bash
-Copy
-Edit
+```bash
 cd backend
-npm run dev        # Development
-npm run build      # Build production
-Frontend:
+cp env.example .env      # set JWT_SECRET
+npm install
+npm run seed             # optional demo users, password 123456
+npm run dev
 
-bash
-Copy
-Edit
+# in a second terminal
 cd frontend
-npm run dev        # Start Vite dev server
-npm run build      # Build for production
-🤝 Contributing
-Pull requests are welcome! Please follow the standard code style and include relevant tests when possible.
+cp env.example .env
+npm install
+npm run dev
+```
 
-📃 License
-MIT © Rishi Yadav
+Image uploads need a Cloudinary account. Everything else works without one.
 
+## How it works
+
+Messages are sent over HTTP and saved first, then pushed to recipients over a socket. If the socket drops, nothing is lost: the next page load reads from MongoDB.
+
+**Socket identity comes from the session cookie.** The server verifies the JWT during the handshake and ignores any user id the client sends. Joining a group room checks membership in the database, and removing someone pulls their open tabs out of the room straight away.
+
+**Each user has a room, not a socket id.** Every tab joins `user:<id>`, so a message reaches all of them, and a user goes offline only when the last tab closes.
+
+## Tests
+
+```bash
+cd backend && npm test
+```
+
+They cover the socket layer: rejected and forged sessions, impersonation attempts, several tabs, and group membership.
+
+## Known limits
+
+- Online status lives in memory, so it supports one backend instance. Running more needs the Socket.IO Redis adapter.
+- Message history loads in full, without pagination.

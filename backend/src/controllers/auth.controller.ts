@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import cloudinary from "../lib/cloudinary.js";
 import User, { IUser } from "../models/user.model.js";
 import { generateToken } from "../lib/utils.js";
-import { userSchema, UserInput } from "../schemas//user.schema.js"; // Adjust the path as needed
+import { userSchema, UserInput } from "../schemas/user.schema.js";
 
 interface AuthenticatedRequest extends Request {
   user?: {
@@ -59,7 +59,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string") {
       res.status(400).json({ message: "All fields are required" });
       return;
     }
@@ -114,7 +114,7 @@ export const updateProfile = async (
       userId,
       { profilePic: uploadResponse.secure_url },
       { new: true }
-    );
+    ).select("-password");
 
     res.status(200).json(updatedUser);
   } catch (error: any) {
@@ -144,7 +144,8 @@ export const searchUsers = async (
       return;
     }
 
-    const searchQuery = q.trim();
+    // Escaped so user input is matched literally, not run as a regex.
+    const searchQuery = q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (searchQuery.length < 1) {
       res
         .status(400)
@@ -158,7 +159,9 @@ export const searchUsers = async (
         { fullName: { $regex: searchQuery, $options: "i" } },
         { email: { $regex: searchQuery, $options: "i" } },
       ],
-    }).select("-password"); // Exclude password from results
+    })
+      .select("-password")
+      .limit(20);
 
     res.status(200).json(users);
   } catch (error: any) {

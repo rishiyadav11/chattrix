@@ -3,8 +3,8 @@ import { axiosInstance } from "../lib/axios.js";
 import toast from "react-hot-toast";
 import { io, Socket } from "socket.io-client";
 
-const BASE_URL =
-  import.meta.env.VITE_API_URL;
+// Unset in Docker, where nginx serves the app and the API from one origin.
+const BASE_URL = import.meta.env.VITE_API_URL || window.location.origin;
 
 interface AuthUser {
   _id?: string;
@@ -162,9 +162,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     if (!authUser || get().socket?.connected) return;
 
     const socket = io(BASE_URL, {
-      query: {
-        userId: authUser._id,
-      },
+      withCredentials: true,
     });
     socket.connect();
 
